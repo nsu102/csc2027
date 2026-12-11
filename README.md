@@ -21,6 +21,7 @@ gh auth token | docker login ghcr.io -u nsu102 --password-stdin
 scripts/submit.sh v1.0.0
 ```
 
+- `submit.sh`는 GitHub Actions(`Build image`)로 main HEAD를 빌드해 `latest`로 push한 뒤(제출 아님), 그 이미지에 새 tag를 붙여 push합니다.
 - 새 tag push가 곧 제출 1회입니다. **팀당 하루 1회**(00:00 KST 초기화), 평가 중 오류도 횟수에 포함됩니다.
 - `latest`, `aisc-registration`은 제출되지 않고, 같은 tag를 다시 push해도 재제출되지 않습니다.
 - 1차 제출 마감: 2027-01-02 23:59:59 KST

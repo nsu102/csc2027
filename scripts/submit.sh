@@ -31,9 +31,31 @@ fi
 read -r -p "${IMAGE}:${TAG} 를 제출합니다(오늘 제출 1회 사용). 계속할까요? [y/N] " ans
 [[ "$ans" == [yY] ]] || { echo "취소했습니다."; exit 1; }
 
-docker buildx build --platform linux/amd64 \
-  --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
-  -t "${IMAGE}:${TAG}" --push .
+# 1) Actions에서 main HEAD를 빌드해 ${IMAGE}:latest로 push합니다(제출 아님).
+head_sha="$(git rev-parse HEAD)"
+since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+gh workflow run build-image.yml --repo "$REPO" --ref main
+run_id=""
+for _ in $(seq 1 30); do
+  run_id="$(gh run list --repo "$REPO" --workflow build-image.yml --event workflow_dispatch --limit 5 \
+    --json databaseId,headSha,createdAt \
+    --jq "[.[] | select(.headSha == \"$head_sha\" and .createdAt >= \"$since\")][0].databaseId // empty")"
+  [[ -n "$run_id" ]] && break
+  sleep 2
+done
+[[ -n "$run_id" ]] || { echo "Build image 실행을 찾지 못했습니다." >&2; exit 1; }
+gh run watch "$run_id" --repo "$REPO" --exit-status
+
+# 2) latest가 방금 빌드한 commit인지 확인한 뒤 새 tag를 붙여 push합니다. 이 push가 제출입니다.
+built_sha="$(docker buildx imagetools inspect "${IMAGE}:latest" --format '{{json .Image}}' | python3 -c '
+import json, sys
+img = json.load(sys.stdin)
+img = img.get("linux/amd64", img) if "config" not in img else img
+print(img["config"]["Labels"]["org.opencontainers.image.revision"])')"
+if [[ "$built_sha" != "$head_sha" ]]; then
+  echo "${IMAGE}:latest 가 ${head_sha} 빌드가 아닙니다(${built_sha})." >&2; exit 1
+fi
+docker buildx imagetools create -t "${IMAGE}:${TAG}" "${IMAGE}:latest"
 
 echo "release 생성을 기다립니다(보통 1분 안)..."
 for _ in $(seq 1 30); do
