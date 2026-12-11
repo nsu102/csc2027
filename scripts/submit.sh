@@ -47,15 +47,14 @@ done
 gh run watch "$run_id" --repo "$REPO" --exit-status
 
 # 2) latest가 방금 빌드한 commit인지 확인한 뒤 새 tag를 붙여 push합니다. 이 push가 제출입니다.
-built_sha="$(docker buildx imagetools inspect "${IMAGE}:latest" --format '{{json .Image}}' | python3 -c '
-import json, sys
-img = json.load(sys.stdin)
-img = img.get("linux/amd64", img) if "config" not in img else img
-print(img["config"]["Labels"]["org.opencontainers.image.revision"])')"
+# ghcr 연결이 가끔 끊겨(connection reset) 몇 번 다시 시도합니다.
+retry() { for i in 1 2 3; do "$@" && return 0; echo "재시도 $i..." >&2; sleep 5; done; return 1; }
+built_sha="$(retry docker buildx imagetools inspect "${IMAGE}:latest" \
+  --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}')"
 if [[ "$built_sha" != "$head_sha" ]]; then
   echo "${IMAGE}:latest 가 ${head_sha} 빌드가 아닙니다(${built_sha})." >&2; exit 1
 fi
-docker buildx imagetools create -t "${IMAGE}:${TAG}" "${IMAGE}:latest"
+retry docker buildx imagetools create -t "${IMAGE}:${TAG}" "${IMAGE}:latest"
 
 echo "release 생성을 기다립니다(보통 1분 안)..."
 for _ in $(seq 1 30); do
